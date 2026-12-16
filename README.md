@@ -85,6 +85,36 @@ Go の gateway が受けたリクエスト（`GET /orders/{id}`）の中で、Py
 - **Go と Python でメトリクスの名前がそろわないことがあります。** Python の計装は初期設定のままだと古い名前（`http.server.duration`、単位はミリ秒）で出し、Go は新しい名前（`http.server.request.duration`、単位は秒）で出します。Python 側に環境変数 `OTEL_SEMCONV_STABILITY_OPT_IN=http` を指定すると、Go と同じ新しい名前にそろいました。
 - **計装にかかる時間は1リクエストあたり Go で約 23 µs、Python で約 360 µs でした。** ネットワークやデータベースの時間（ふつうは数ミリ秒）と比べると小さい値です。サンプリングで記録しない設定にしても、0にはなりませんでした。
 
+## AWS のサービスとの使い分け
+
+AWS にはトレースを見る [X-Ray](https://docs.aws.amazon.com/xray/latest/devguide/aws-xray.html) と、メトリクスやログを見る [CloudWatch](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/WhatIsCloudWatch.html) があります。「AWS を使っているなら、OpenTelemetry はいらないのでは」と思うかもしれません。
+
+実際には、この2つは役割が違うので、両方を組み合わせて使います。
+
+| | 担当すること | このリポジトリでの例 |
+|---|---|---|
+| OpenTelemetry | アプリの中で、トレース・メトリクス・ログを記録して送る | otelhttp、FastAPI の計装、手動のスパン |
+| X-Ray / CloudWatch | 送られたデータを保存して、画面で見せる | Jaeger、Prometheus |
+
+つまり OpenTelemetry は「記録の書き方」の規格で、X-Ray や CloudWatch は「保存先」です。このリポジトリの Jaeger と Prometheus を X-Ray と CloudWatch に置き換えても、アプリのコードは変わりません。変えるのは Collector の送り先の設定だけです。
+
+AWS 自身も OpenTelemetry に寄せています。
+
+- X-Ray 専用の SDK とデーモンは 2026年2月25日から保守モード（重大な不具合とセキュリティの修正だけ）に入り、2027年2月25日にサポートが終わります。AWS は代わりに OpenTelemetry を使うよう案内しています（[AWS の発表](https://aws.amazon.com/blogs/mt/announcing-aws-x-ray-sdks-daemon-end-of-support-and-opentelemetry-migration)）。
+- AWS は OpenTelemetry の配布版 [ADOT（AWS Distro for OpenTelemetry）](https://aws-otel.github.io/) を出しています。中身は OpenTelemetry に、AWS 向けの設定や部品を足したものです。
+- X-Ray と CloudWatch は OpenTelemetry の送信形式（OTLP）をそのまま受け取れます（[CloudWatch の OTLP エンドポイント](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-OTLPEndpoint.html)）。
+
+### どちらを選ぶか
+
+| 場面 | 選び方 |
+|---|---|
+| AWS だけで動かし、保存先も X-Ray と CloudWatch でよい | 記録は OpenTelemetry（ADOT）で書き、保存先を X-Ray と CloudWatch にする |
+| 保存先を Datadog や Grafana などに替えるかもしれない | OpenTelemetry で書いておけば、Collector の設定を替えるだけで移れる |
+| AWS 以外（オンプレミスや別のクラウド）でも動かす | OpenTelemetry で書き、どこでも同じ形でデータを集める |
+| X-Ray SDK ですでに計装している | 2027年2月にサポートが終わるので、OpenTelemetry への移行を計画する |
+
+どの場面でも、アプリの中の記録は OpenTelemetry で書くことになります。AWS のサービスで決めるのは、データをどこに保存して、どの画面で見るかです。
+
 ## 検証した観点
 
 | 観点 | 結果 | 確かめているテスト |
