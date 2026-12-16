@@ -1,0 +1,46 @@
+services:
+  gateway:
+    build: ./gateway
+    ports: ["8080:8080"]
+    environment:
+      INVENTORY_URL: http://inventory:8000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      SAMPLE_RATIO: "1"
+    depends_on:
+      inventory:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+
+  inventory:
+    build: ./inventory
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      SAMPLE_RATIO: "1"
+      # Python の計装は、指定しないと古い名前のメトリクス（http.server.duration, ミリ秒）を出す。
+      # Go と同じ新しい名前（http.server.request.duration, 秒）にそろえる。
+      OTEL_SEMCONV_STABILITY_OPT_IN: http
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 2s
+      retries: 15
+    depends_on: [otel-collector]
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    depends_on: [jaeger]
+
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports: ["16686:16686"] # 画面: http://localhost:16686
+
+  prometheus:
+    image: prom/prometheus:v3.9.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"] # 画面: http://localhost:9090
+    depends_on: [otel-collector]
